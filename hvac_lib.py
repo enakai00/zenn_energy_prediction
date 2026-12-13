@@ -1,4 +1,4 @@
-"""hvac_lib : 学習ノートブック（hvac_energy_forecast）とスコアリングノートブック（hvac_energy_scoring）で共有する関数。
+"""hvac_lib : 学習ノートブック（model_development）とスコアリングノートブック（hvac_energy_scoring）で共有する関数。
 
 置き場所: Lakehouse の Files/code/hvac_lib.py
 読み込み:
@@ -337,8 +337,9 @@ def peak_action_options(x0, idx_win, idx_pre, cool_max=28.0, heat_min=20.0):
         opts["プレクール（事前に −1℃ → ピーク中 +2℃）"] = (x, "ピーク 2 時間前から 1℃ 下げ、ピーク中は 2℃ 上げる")
 
     # 送風へ切り替え：冷暖房中のゾーンを 1 つ送風に（稼働率は変えず、送風率を 1/ゾーン数 上げる）
+    # ゾーンが 1 つの拠点では拠点全体の冷暖房を止めることになるので、2 ゾーン以上のコマだけを対象にする
     hvac_zones = (x0["on_ratio"] - x0["fan_ratio"]) * n
-    can = idx_win[(hvac_zones.loc[idx_win] >= 1 - 1e-9).values]
+    can = idx_win[((hvac_zones.loc[idx_win] >= 1 - 1e-9) & (x0.loc[idx_win, "n_zones"] >= 2)).values]
     if len(can):
         x = x0.copy()
         x.loc[can, "fan_ratio"] = (x.loc[can, "fan_ratio"] + 1 / n.loc[can]).clip(upper=x.loc[can, "on_ratio"])
@@ -399,8 +400,12 @@ def peak_actions(model, feats, horizon, thr, alert_margin=0.95, pre_slots=4, coo
         return res, None, (x0["timestamp"].iloc[lo], x0["timestamp"].iloc[hi])
     res["priority"] = res["action"].map({a: i for i, a in enumerate(ACTION_PRIORITY)})
     res = res.sort_values("priority").reset_index(drop=True)
-    ok = res[res["below_target"]]
-    rec = ok.iloc[0] if len(ok) else res.loc[res["peak_ratio_after"].idxmin()]
+    eff = res[res["peak_ratio_after"] < res["peak_ratio_before"] - 1e-9]   # ピークが下がる候補だけを推奨の対象にする
+    if eff.empty:                                   # どの候補もピークを下げない → 推奨なし
+        rec = None
+    else:
+        ok = eff[eff["below_target"]]
+        rec = ok.iloc[0] if len(ok) else eff.loc[eff["peak_ratio_after"].idxmin()]
     return res, rec, (x0["timestamp"].iloc[lo], x0["timestamp"].iloc[hi] + pd.Timedelta(minutes=30))
 
 
@@ -415,17 +420,17 @@ def alert_level(peak_ratio, thr, alert_margin=0.95):
 def alert_message(site_id, level, peak_time, peak_ratio, thr, window, rec, alert_margin=0.95):
     """Activator の通知やリアルタイム ダッシュボードにそのまま出せる文章（テンプレート）。LLM で言い換える場合の材料にもなる。"""
     if level == "なし":
-        return f"{site_id}: 今後 24 時間、注意ライン（契約電力の {thr * alert_margin:.0%}）を超えるピークは予測されていません（最大 {peak_ratio:.0%}）。"
+        return f"{site_id}: 今後 24 時間、注意ライン（契約電力の {thr * alert_margin:.1%}）を超えるピークは予測されていません（最大 {peak_ratio:.1%}）。"
     w0, w1 = window
-    s = (f"【{level}】{site_id}: {peak_time:%m/%d %H:%M} ごろ、30 分デマンドが契約電力の {peak_ratio:.0%} に達する見込みです"
-         f"（基準 {thr:.0%}、注意ライン {thr * alert_margin:.0%}）。")
+    s = (f"【{level}】{site_id}: {peak_time:%m/%d %H:%M} ごろ、30 分デマンドが契約電力の {peak_ratio:.1%} に達する見込みです"
+         f"（基準 {thr:.0%}、注意ライン {thr * alert_margin:.1%}）。")
     if rec is None:
         return s + " 空調で調整できる操作が見つかりません。設備側の負荷（生産・照明など）を確認してください。"
     fmt = "%H:%M" if (w0.normalize() == peak_time.normalize() and w1 - w0 <= pd.Timedelta(hours=12)) else "%m/%d %H:%M"
     s += f" 推奨: {w0.strftime(fmt)}〜{w1.strftime(fmt)} に「{rec['action']}」（{rec['description']}）。"
     if rec["below_target"]:
-        return s + f"ピークは {rec['peak_ratio_after']:.0%} に下がり、注意ラインを下回る見込みです。"
-    return s + (f"ピークは {rec['peak_ratio_after']:.0%} まで下がる見込みですが、注意ラインはまだ上回ります。"
+        return s + f"ピークは {rec['peak_ratio_after']:.1%} に下がり、注意ラインを下回る見込みです。"
+    return s + (f"ピークは {rec['peak_ratio_after']:.1%} まで下がる見込みですが、注意ラインはまだ上回ります。"
                 "生産設備・照明など、空調以外の負荷の調整も検討してください。")
 
 
