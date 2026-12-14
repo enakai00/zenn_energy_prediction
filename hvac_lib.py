@@ -417,20 +417,31 @@ def alert_level(peak_ratio, thr, alert_margin=0.95):
     return "なし"
 
 
+def _pct(x):
+    """比率を小数 1 桁の % で表す。基準のように切りのよい値は「47%」のように .0 を省く。"""
+    t = f"{x:.1%}"
+    return t.replace(".0%", "%")
+
+
 def alert_message(site_id, level, peak_time, peak_ratio, thr, window, rec, alert_margin=0.95):
     """Activator の通知やリアルタイム ダッシュボードにそのまま出せる文章（テンプレート）。LLM で言い換える場合の材料にもなる。"""
     if level == "なし":
         return f"{site_id}: 今後 24 時間、注意ライン（契約電力の {thr * alert_margin:.1%}）を超えるピークは予測されていません（最大 {peak_ratio:.1%}）。"
     w0, w1 = window
     s = (f"【{level}】{site_id}: {peak_time:%m/%d %H:%M} ごろ、30 分デマンドが契約電力の {peak_ratio:.1%} に達する見込みです"
-         f"（基準 {thr:.0%}、注意ライン {thr * alert_margin:.1%}）。")
+         f"（基準 {_pct(thr)}、注意ライン {thr * alert_margin:.1%}）。")
     if rec is None:
         return s + " 空調で調整できる操作が見つかりません。設備側の負荷（生産・照明など）を確認してください。"
     fmt = "%H:%M" if (w0.normalize() == peak_time.normalize() and w1 - w0 <= pd.Timedelta(hours=12)) else "%m/%d %H:%M"
     s += f" 推奨: {w0.strftime(fmt)}〜{w1.strftime(fmt)} に「{rec['action']}」（{rec['description']}）。"
+    after = rec["peak_ratio_after"]
+    drop_pt = (peak_ratio - after) * 100              # 下げ幅（ポイント）
     if rec["below_target"]:
-        return s + f"ピークは {rec['peak_ratio_after']:.1%} に下がり、注意ラインを下回る見込みです。"
-    return s + (f"ピークは {rec['peak_ratio_after']:.1%} まで下がる見込みですが、注意ラインはまだ上回ります。"
+        return s + f"ピークは {after:.1%} に下がり、注意ラインを下回る見込みです。"
+    if drop_pt < 1.0:                                 # 下げ幅が 1 ポイント未満なら効果が小さいことを明記する
+        return s + (f"ピークは {after:.1%} まで下がる見込みですが、下げ幅は {drop_pt:.1f} ポイントと小さく、注意ラインはまだ上回ります。"
+                    "生産設備・照明など、空調以外の負荷の調整も検討してください。")
+    return s + (f"ピークは {after:.1%} まで下がる見込みですが、注意ラインはまだ上回ります。"
                 "生産設備・照明など、空調以外の負荷の調整も検討してください。")
 
 
