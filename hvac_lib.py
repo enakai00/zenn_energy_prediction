@@ -1,4 +1,4 @@
-"""hvac_lib : 学習ノートブック（model_development）とスコアリングノートブック（hvac_energy_scoring）で共有する関数。
+"""hvac_lib : 学習ノートブックとリアルタイム予測ノートブックで共有する関数。
 
 置き場所: Lakehouse の Files/code/hvac_lib.py
 読み込み:
@@ -275,7 +275,7 @@ def forecast_like_temp(df, sigma0=0.8, sigma48=1.5, phi=0.95, issue_slot=0, seed
     return out + noise * sigma.values
 
 
-# ---- 直近の実測による補正（ストリームを使う意味） ----------------------------------------
+# ---- 直近の実測による補正 ----------------------------------------
 def recent_ratio(actual, pred, k=6, clip=(0.7, 1.3)):
     """直近 k コマの「実測合計 / 予測合計」。どちらかが欠けたコマは除いて計算する。"""
     a, p = np.asarray(actual, float)[-k:], np.asarray(pred, float)[-k:]
